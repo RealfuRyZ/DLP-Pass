@@ -52,6 +52,26 @@ class SummaryTitleTest(unittest.TestCase):
         self.assertEqual(title, "DLP-Pass 解密失败")
         self.assertTrue(box.call_args.kwargs.get("error"))
 
+    def test_busy_only_failures_use_occupied_title(self) -> None:
+        """全部失败都是「文件被占用」时，结果窗口标题直接点明原因。"""
+        busy = _summary(
+            sources=1,
+            failed=1,
+            failures=[("风险评估表.xlsx", "文件正被其他程序占用（通常是在 Excel 中打开）")],
+        )
+        self.assertEqual(_summary_title(busy), "DLP-Pass：文件被占用")
+
+    def test_mixed_failures_keep_generic_title(self) -> None:
+        mixed = _summary(
+            sources=2,
+            failed=2,
+            failures=[
+                ("a.xlsx", "文件正被其他程序占用（通常是在 Excel 中打开）"),
+                ("b.docx", "导出仍为密文"),
+            ],
+        )
+        self.assertEqual(_summary_title(mixed), "DLP-Pass 解密失败")
+
 
 class ShowSummaryDialogTest(unittest.TestCase):
     """主题化结果对话框：程序 Logo 图标与按钮配置（exec 用替身，离屏模态循环会崩溃）。"""

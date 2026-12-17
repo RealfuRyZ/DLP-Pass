@@ -32,6 +32,7 @@ from pathlib import Path
 from typing import Callable, Iterable, Optional
 
 from ..debug_mode import head_preview, is_debug_enabled, save_bytes
+from .file_lock import busy_message, is_file_in_use, is_sharing_violation
 from .schemes import DEFAULT_MARKER, SchemeRegistry, default_registry
 
 _logger = logging.getLogger(__name__)
@@ -75,7 +76,13 @@ class SourceReader:
         """
         emit = log or (lambda message: None)
         target = Path(path)
-        data = target.read_bytes()
+        try:
+            data = target.read_bytes()
+        except OSError as exc:
+            # 文件被 Excel / WPS 等程序独占打开时先给出明确原因，避免笼统的读取失败
+            if is_sharing_violation(exc) or is_file_in_use(target):
+                raise SourceReadError(busy_message(target)) from exc
+            raise SourceReadError(f"无法读取源文件：{exc}") from exc
         verdict = self._registry.decide(target.suffix, data, len(data))
         if is_debug_enabled():
             _logger.debug(

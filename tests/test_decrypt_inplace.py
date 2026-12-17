@@ -402,5 +402,64 @@ class DisguisedReadDelegationTest(_ServiceTestBase):
         self.assertIn("内存读取失败", outcome.error)
 
 
+class BusyFileTest(_ServiceTestBase):
+    """目标文件被 Excel / WPS 等程序占用时，给出明确的「被占用」提示。"""
+
+    def test_in_place_busy_file_fails_fast_with_occupied_message(self):
+        source = self._make_source()
+        task = DecryptTask(source=source, output=source, suffix=".docx", in_place=True)
+
+        with mock.patch(
+            "dlp_pass.core.decrypt_service.is_file_in_use", return_value=True
+        ):
+            outcome = self._service().decrypt_file(task)
+
+        self.assertFalse(outcome.success)
+        self.assertIn("文件正被其他程序占用", outcome.error)
+        self.assertIn("关闭该文件", outcome.error)
+        self.assertEqual(source.read_bytes(), CIPHERTEXT)   # 原文件未被破坏
+        self.assertEqual(FakeSubprocess.created, [])        # 不再无谓启动伪装进程
+
+    def test_directory_mode_busy_existing_output_fails_fast(self):
+        source = self._make_source(name="目录占用.docx")
+        output = self.tmp / "out" / "目录占用.docx"
+        output.parent.mkdir(parents=True)
+        output.write_bytes(b"OLD PLAINTEXT")
+        task = DecryptTask(source=source, output=output, suffix=".docx")
+
+        with mock.patch(
+            "dlp_pass.core.decrypt_service.is_file_in_use", return_value=True
+        ):
+            outcome = self._service().decrypt_file(task)
+
+        self.assertFalse(outcome.success)
+        self.assertIn("文件正被其他程序占用", outcome.error)
+        self.assertEqual(output.read_bytes(), b"OLD PLAINTEXT")
+        self.assertEqual(FakeSubprocess.created, [])
+
+    def test_lock_appearing_during_replace_reports_busy_and_cleans_temp(self):
+        source = self._make_source(name="替换占用.docx")
+        FakeSubprocess.OUTPUTS["notepad"] = PLAINTEXT
+        task = DecryptTask(source=source, output=source, suffix=".docx", in_place=True)
+        state = {"busy": False}
+
+        def fake_move(pass_file, final_file):
+            state["busy"] = True       # 重命名阶段目标才被占用（例如用户刚打开文件）
+            return False
+
+        with mock.patch(
+            "dlp_pass.core.decrypt_service.is_file_in_use",
+            side_effect=lambda path: state["busy"],
+        ), mock.patch.object(
+            DecryptService, "_move_into_place", staticmethod(fake_move)
+        ):
+            outcome = self._service().decrypt_file(task)
+
+        self.assertFalse(outcome.success)
+        self.assertIn("文件正被其他程序占用", outcome.error)
+        self.assertEqual(source.read_bytes(), CIPHERTEXT)   # 原文件未被破坏
+        self.assertFalse(list(self.tmp.glob("*.pass")))     # 临时文件已清理
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -43,6 +43,7 @@ import subprocess
 from pathlib import Path
 from typing import Callable
 
+from .file_lock import busy_message, is_file_in_use
 from .mapping_loader import MappingSet
 from .models import DecryptOutcome, DecryptTask
 from .source_reader import SourceReader
@@ -210,6 +211,14 @@ class DecryptService:
 
         self._enter_suffix_group(task.suffix)
 
+        # 目标文件被 Excel / WPS 等程序打开时，替换必然失败：提前给出明确提示，
+        # 不再白读一遍源文件、逐个尝试伪装进程后才在重命名阶段报错。
+        busy_target = self._busy_target(task)
+        if busy_target is not None:
+            outcome.error = busy_message(busy_target)
+            emit(outcome.error)
+            return outcome
+
         if is_debug_enabled():
             _logger.debug(
                 "解密任务开始: 源=%s 输出=%s 后缀=%s 原地=%s 映射版本=%s",
@@ -263,6 +272,12 @@ class DecryptService:
                 emit(f"最终文件路径 : {task.output}")
                 emit(f"文件 SHA256  : {outcome.sha256}")
                 return outcome
+            if is_file_in_use(task.output):
+                # 目标仍被占用：其它伪装进程同样无法替换，直接返回占用原因
+                outcome.error = busy_message(task.output)
+                _logger.debug("目标文件被占用，停止后续尝试 [%s]", task.output)
+                emit(outcome.error)
+                return outcome
             emit(f"进程 [{proc_name}.exe] 尝试落盘失败或未通过校验，尝试下一个备用进程...")
 
         outcome.error = "所有尝试的白名单进程均未能完成落盘（或导出文件仍呈密文特征）！"
@@ -272,6 +287,24 @@ class DecryptService:
         return outcome
 
     # ------------------------------------------------------------------ 内部
+
+    @staticmethod
+    def _busy_target(task: DecryptTask) -> Path | None:
+        """本次写入目标被其他程序占用时返回该路径，否则返回 None。
+
+        原地覆盖的写入目标即源文件；目录模式只在输出文件已存在时检查
+        （不存在则不可能被占用）。提前检查可避免白读源文件后才在重命名
+        阶段失败（Excel / WPS 打开文件时尤其常见）。
+        """
+        if task.in_place:
+            return task.source if is_file_in_use(task.source) else None
+        try:
+            exists = task.output.exists()
+        except OSError:
+            exists = False
+        if exists and is_file_in_use(task.output):
+            return task.output
+        return None
 
     def _enter_suffix_group(self, suffix: str) -> None:
         """切换到新的后缀分组时，关闭上一分组的常驻伪装进程。"""
@@ -356,12 +389,16 @@ class DecryptService:
                     pass
                 return False, "导出仍为密文（原文件未改动）"
             if not self._move_into_place(pass_file, final_file):
-                return False, "覆盖原文件失败"
+                return False, self._replace_failure_note(
+                    pass_file, final_file, emit, "覆盖原文件失败"
+                )
             _logger.debug("原地覆盖完成: %s", final_file)
             return True, "校验通过（原地覆盖）"
 
         if not self._move_into_place(pass_file, final_file):
-            return False, "输出文件重命名失败"
+            return False, self._replace_failure_note(
+                pass_file, final_file, emit, "输出文件重命名失败"
+            )
         _logger.debug("临时文件已重命名: %s -> %s", pass_file.name, final_file)
 
         encrypted = self._verifier.is_encrypted(final_file)
@@ -394,6 +431,24 @@ class DecryptService:
             pass_file.name, len(written_bytes), len(disk), head_preview(disk), mismatch,
         )
         save_bytes(f"{pass_file.name}.bin", disk)
+
+    @staticmethod
+    def _replace_failure_note(
+        pass_file: Path,
+        final_file: Path,
+        emit: LogCallback,
+        fallback: str,
+    ) -> str:
+        """重命名替换失败的原因：优先识别「文件被占用」并清理临时文件。"""
+        if not is_file_in_use(final_file):
+            return fallback
+        try:
+            pass_file.unlink(missing_ok=True)
+        except OSError:
+            pass
+        note = busy_message(final_file)
+        emit(note)
+        return note
 
     @staticmethod
     def _move_into_place(pass_file: Path, final_file: Path) -> bool:

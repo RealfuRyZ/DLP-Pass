@@ -19,6 +19,7 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from dlp_pass.core import formats
 from dlp_pass.core.source_reader import SourceReader, SourceReadError
@@ -124,6 +125,17 @@ class SourceReaderTest(unittest.TestCase):
         self.reader._read_via_python = lambda p: ats_cipher(2048)  # type: ignore[assignment]
         with self.assertRaises(SourceReadError):
             self.reader.read(path)
+
+    def test_locked_source_reports_file_in_use(self):
+        """文件被其他程序独占打开时，读取失败应提示「被占用」而非笼统失败。"""
+        path = self._write("locked.xlsx", b"PK\x03\x04LOCKED")
+        error = PermissionError(13, "拒绝访问")
+        error.winerror = 32  # ERROR_SHARING_VIOLATION
+        with mock.patch.object(Path, "read_bytes", side_effect=error):
+            with self.assertRaises(SourceReadError) as ctx:
+                self.reader.read(path)
+        self.assertIn("文件正被其他程序占用", str(ctx.exception))
+        self.assertIn("关闭该文件", str(ctx.exception))
 
 
 class _FakeSession:

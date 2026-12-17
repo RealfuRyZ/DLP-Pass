@@ -30,6 +30,7 @@ from typing import Sequence
 from .config import load_runtime_config
 from .core.decrypt_service import DecryptService
 from .core.file_collector import collect_entries
+from .core.file_lock import BUSY_HINT
 from .core.mapping_loader import load_latest
 from .core.models import DecryptTask
 from .core.output_mode import OutputMode, plan_decrypt_tasks, validate_output_dir
@@ -439,6 +440,10 @@ def _summary_title(summary: DecryptSummary) -> str:
         return "DLP-Pass 已取消"
     if summary.ok:
         return "DLP-Pass 解密完成"
+    if summary.failures and all(
+        BUSY_HINT in error for _, error in summary.failures
+    ):
+        return "DLP-Pass：文件被占用"
     return "DLP-Pass 解密失败"
 
 

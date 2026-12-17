@@ -191,6 +191,31 @@ class OutputModeUiTest(unittest.TestCase):
         self.assertEqual(_FakeWorker.started, [])
         self.assertFalse(self.window._running)
 
+    # ------------------------------------------------------ 文件被占用提示
+
+    def test_busy_failures_trigger_occupied_dialog(self) -> None:
+        item_id = self._add_entry(
+            Path("D:/src/风险评估表.xlsx"), Path("风险评估表.xlsx"), ".xlsx"
+        )
+        entry = self.window._entries[item_id]
+        entry.status = "failed"
+        entry.note = mw.BUSY_HINT + "（通常是在 Excel 中打开）：风险评估表.xlsx。"
+        with mock.patch.object(mw.QMessageBox, "warning") as warning:
+            self.window._report_busy_files()
+        warning.assert_called_once()
+        text = warning.call_args.args[2]
+        self.assertIn("风险评估表.xlsx", text)
+        self.assertIn("关闭", text)
+
+    def test_other_failures_do_not_pop_occupied_dialog(self) -> None:
+        item_id = self._add_entry(Path("D:/src/a.docx"), Path("a.docx"), ".docx")
+        entry = self.window._entries[item_id]
+        entry.status = "failed"
+        entry.note = "导出仍为密文"
+        with mock.patch.object(mw.QMessageBox, "warning") as warning:
+            self.window._report_busy_files()
+        warning.assert_not_called()
+
 
 def _rmtree(path: Path) -> None:
     import shutil

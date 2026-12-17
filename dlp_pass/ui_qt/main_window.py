@@ -44,6 +44,7 @@ import dlp_pass
 from .. import debug_mode
 from ..config import AppConfig
 from ..core.decrypt_service import DecryptService
+from ..core.file_lock import BUSY_HINT
 from ..core.mapping_loader import MappingSet, debug_snapshot
 from ..core.output_mode import OutputMode, plan_decrypt_tasks, validate_output_dir
 from ..core.schemes import registry_from_config
@@ -952,6 +953,24 @@ class MainWindow(QMainWindow):
         )
         self._refresh_stats()
         self._refresh_start_button()
+        self._report_busy_files()
+
+    def _report_busy_files(self) -> None:
+        """批量结束后集中提示「文件被其他程序占用」的失败（如未关闭的 Excel / WPS）。"""
+        busy = [
+            entry
+            for entry in self._entries.values()
+            if entry.status == "failed" and BUSY_HINT in entry.note
+        ]
+        if not busy:
+            return
+        names = [entry.source.name for entry in busy[:8]]
+        text = f"有 {len(busy)} 个文件正被其他程序占用，未能解密：\n\n"
+        text += "\n".join(f"· {name}" for name in names)
+        if len(busy) > len(names):
+            text += f"\n· …… 另有 {len(busy) - len(names)} 个"
+        text += "\n\n请关闭 Excel / WPS / Word 等程序中打开的这些文件后重试。"
+        QMessageBox.warning(self, "文件被占用", text)
 
     def _on_stop(self) -> None:
         if self._decrypt_worker is not None and self._decrypt_worker.isRunning():
