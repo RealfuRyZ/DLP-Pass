@@ -18,6 +18,14 @@ cmd / python 读回的是与磁盘一致的密文。因此解密前先取映射�
 以常驻伪装会话（改名后的 ``writer_stub``，协议含读模式）读取明文，
 同一会话随后继续用于写盘，避免重复创建进程。
 
+跨后缀备用进程（issue #2）
+--------------------------
+Agile DGS 等厂商按进程名授权透明解密，且授权与文件类型无关：实测只有
+excel.exe 能读到明文，winword / powerpnt / gcad 均读回密文。映射队列
+全部失败时，追加尝试「本次运行已验证可读明文的进程」（自动学习，如先解
+xlsx 成功后再解 docx 会自动借用 excel）与配置 ``fallback_processes``
+给出的全局备用进程名；读取与落盘共用同一备用队列。
+
 批处理进程复用（性能优化）
 --------------------------
 调用方把任务按后缀分组排序后连续调用 :meth:`decrypt_file`
@@ -41,7 +49,7 @@ import logging
 import os
 import subprocess
 from pathlib import Path
-from typing import Callable
+from typing import Callable, Iterable
 
 from .file_lock import busy_message, is_file_in_use
 from .mapping_loader import MappingSet
@@ -179,6 +187,7 @@ class DecryptService:
         verifier: EncryptionVerifier,
         writer_factory: DisguisedWriterFactory,
         source_reader: SourceReader | None = None,
+        fallback_processes: Iterable[str] = (),
     ):
         self._mapping = mapping
         self._verifier = verifier
@@ -188,6 +197,27 @@ class DecryptService:
         # 当前后缀分组内已启动的常驻伪装进程会话（进程名 -> 会话）
         self._sessions: dict[str, _WriterSession] = {}
         self._active_suffix: str | None = None
+        # 跨后缀备用进程（issue #2）：配置的全局备用名 + 本次运行中已验证
+        # 能读到明文的进程名（自动学习，跨后缀分组保留）
+        self._fallback_processes: tuple[str, ...] = tuple(
+            str(p).strip() for p in fallback_processes if str(p).strip()
+        )
+        self._proven_readers: list[str] = []
+
+    def _record_success(self, proc_name: str) -> None:
+        """记录「本机已验证可读明文」的伪装进程名（供跨后缀备用）。"""
+        if proc_name not in self._proven_readers:
+            self._proven_readers.append(proc_name)
+            _logger.info("进程 [%s] 已验证可读明文，加入跨后缀备用队列", proc_name)
+
+    def _fallback_queue(self, process_queue: Iterable[str]) -> list[str]:
+        """已验证进程 + 配置备用进程，去除主队列已有的名字（保持顺序）。"""
+        main = set(process_queue)
+        queue: list[str] = []
+        for name in [*self._proven_readers, *self._fallback_processes]:
+            if name not in main and name not in queue:
+                queue.append(name)
+        return queue
 
     def close(self) -> None:
         """关闭当前所有常驻伪装进程（批量结束 / 取消 / 退出前调用，可重复调用）。"""
@@ -227,8 +257,10 @@ class DecryptService:
 
         # 先取伪装进程队列：读取端与写出端共用同一批常驻会话（v2.5.1）
         process_queue = self._mapping.get_process_queue(task.suffix)
+        # 跨后缀备用队列（issue #2）：映射队列读回密文时追加尝试
+        fallback_queue = self._fallback_queue(process_queue)
         if is_debug_enabled():
-            _logger.debug("进程队列 [%s]: %s", task.suffix, process_queue)
+            _logger.debug("进程队列 [%s]: %s（备用 %s）", task.suffix, process_queue, fallback_queue)
 
         emit(f"正在读取源文件内存流: {task.source.name}")
         try:
@@ -237,6 +269,8 @@ class DecryptService:
                 process_queue=process_queue,
                 acquire_session=self._ensure_session,
                 log=emit,
+                fallback_queue=fallback_queue,
+                record_success=self._record_success,
             )
         except Exception as exc:
             outcome.error = f"内存读取失败: {exc}"
@@ -252,7 +286,8 @@ class DecryptService:
             )
         emit(f"内存读取成功，文件大小: {len(raw_bytes)} 字节")
 
-        for index, proc_name in enumerate(process_queue, 1):
+        export_queue = [*process_queue, *fallback_queue]
+        for index, proc_name in enumerate(export_queue, 1):
             if cancelled():
                 outcome.cancelled = True
                 outcome.error = "已取消"

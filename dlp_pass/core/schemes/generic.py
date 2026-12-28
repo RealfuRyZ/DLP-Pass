@@ -40,7 +40,7 @@ def _register(magics: Sequence[Tuple[int, bytes]], *suffixes: str) -> None:
 _OLE = ((0, b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"),)
 _register(_OLE, ".xls", ".ppt", ".msi", ".msp", ".pub", ".xla",
           ".pps", ".wps", ".et", ".dps", ".sldprt", ".sldasm", ".slddrw",
-          ".rvt", ".rfa", ".max")
+          ".rvt", ".rfa", ".max", ".mxd")
 _register(_OLE + ((0, b"\x1b\xa5"),), ".doc")
 
 # -- ZIP 家族（OOXML / ODF / 普通 zip）：空包 PK\\x05\\x06、跨卷 PK\\x07\\x08 同样合法
@@ -51,6 +51,8 @@ _register(_ZIP, ".docx", ".xlsx", ".pptx", ".docm", ".xlsm", ".pptm",
 # -- 其他常见单头签名格式
 _register(((0, b"%PDF"),), ".pdf")
 _register(((0, b"AC1"),), ".dwg")                # AutoCAD：AC10xx 版本串
+# DXF：二进制变体有固定头；ASCII 变体无魔数，走文本特征兜底
+_register(((0, b"AutoCAD Binary DXF"),), ".dxf")
 _register(((0, b"BLENDER"),), ".blend")
 _register(((0, b"Rar!\x1a\x07"),), ".rar")
 _register(((0, b"7z\xbc\xaf\x27\x1c"),), ".7z")

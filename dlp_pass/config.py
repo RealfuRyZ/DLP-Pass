@@ -9,12 +9,18 @@
         "powershell_timeout": 10.0,
         "default_output_dir": "D:/解密输出",
         "mappings_dir": "D:/my-mappings",
-        "check_updates": false
+        "check_updates": false,
+        "fallback_processes": ["excel"]
     }
 
 核心解密完全离线运行：不连接数据库；映射规则由本地 ``mappings/`` 目录提供
 （见 :mod:`dlp_pass.core.mapping_loader`）。唯一的可选网络行为是启动时向
 GitHub Release 查询最新版本，可通过 ``check_updates: false`` 关闭。
+
+``fallback_processes``：跨后缀全局备用伪装进程名列表（issue #2）。某些厂商
+（如 Agile DGS）只对部分进程名授权透明解密，且授权与文件类型无关；映射队列
+全部读回密文时，按本列表追加尝试。本次运行中已成功读到明文的进程名也会被
+自动学习为备用进程（无需配置）。
 """
 
 from __future__ import annotations
@@ -68,6 +74,8 @@ class AppConfig:
     default_output_dir: Path = field(default_factory=_default_output_dir)
     mappings_dir: Path | None = None
     check_updates: bool = True
+    # 跨后缀全局备用伪装进程名（映射队列失败后追加尝试，见模块文档）
+    fallback_processes: tuple = ()
 
     @classmethod
     def load(cls, path: Path | None = None) -> "AppConfig":
@@ -105,6 +113,14 @@ class AppConfig:
             config.mappings_dir = Path(str(data["mappings_dir"]))
         if "check_updates" in data:
             config.check_updates = bool(data["check_updates"])
+        if "fallback_processes" in data:
+            raw = data["fallback_processes"] or ()
+            if isinstance(raw, str):  # 兼容逗号分隔写法
+                raw = [p.strip() for p in raw.split(",") if p.strip()]
+            if isinstance(raw, (list, tuple)):
+                config.fallback_processes = tuple(
+                    str(p).strip() for p in raw if str(p).strip()
+                )
         return config
 
     def marker_rules(self) -> list:

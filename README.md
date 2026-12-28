@@ -136,7 +136,8 @@ DLP-Pass/
     "powershell_timeout": 10.0,
     "default_output_dir": "D:/解密输出",
     "mappings_dir": "D:/my-mappings",
-    "check_updates": false
+    "check_updates": false,
+    "fallback_processes": ["excel"]
 }
 ```
 
@@ -149,6 +150,7 @@ DLP-Pass/
 | `writer_cache_dir` | 伪装进程模板缓存目录 | `%TEMP%/dlp_pass_writers` |
 | `python_executable` | 明文读取委派的 python 路径 | 空（自动探测） |
 | `check_updates` | 启动时检查 GitHub Release 最新版本 | `true` |
+| `fallback_processes` | 跨后缀全局备用伪装进程名（映射队列读回密文后追加尝试；本次运行已验证可读明文的进程也会自动学习为备用，issue #2） | 空 |
 
 > 旧版基于 MariaDB 的集中映射与解密审计已在开源重构（v2.3.0）中**整体移除**。
 > 除可关闭的版本检查外，程序不连接任何数据库或网络服务。

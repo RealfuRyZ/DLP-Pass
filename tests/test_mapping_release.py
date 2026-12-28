@@ -1,12 +1,13 @@
-"""发布映射版本 20261026.1 的回归测试（针对仓库内真实文件，不依赖临时构造数据）。
+"""发布映射版本 20261228.1 的回归测试（针对仓库内真实文件，不依赖临时构造数据）。
 
 校验点：
 - 新版本是 ``mappings/`` 目录中当前生效版本（版本号最大）；
-- 完整保留上一版本 20261016.1 的全部规则（不改写既有后缀的进程队列）；
+- 完整保留上一版本 20261026.1 的全部规则（仅 CAD 类后缀按 issue #2
+  追加备用进程 gcad，不改写既有主进程）；
 - 结构合法：extension 小写含点、唯一、primary 非空且不含 ``.exe`` / 空格；
 - 需求覆盖：工程类（CAD/BIM/CAE/EDA/PLM）与设计类常见软件均有映射；
-- 本版本追加的 53 条文档 / 数据库 / 编程语言 / 配置脚本 / 3D 交换格式 /
-  音视频 / 字体后缀全部存在且主进程与需求一致。
+- 历史追加的 53 条文档 / 数据库 / 编程语言 / 配置脚本 / 3D 交换格式 /
+  音视频 / 字体后缀与本版本新增的 .mxd 全部存在且主进程与需求一致。
 
 保持 Python 3.8 兼容（Win7 构建链同样运行本测试）。
 """
@@ -21,11 +22,18 @@ from dlp_pass.core.mapping_loader import load_latest, load_mapping_file, version
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 MAPPING_DIR = PROJECT_ROOT / "mappings"
-NEW_VERSION = "20261026.1"
-BASE_VERSION = "20261016.1"
+NEW_VERSION = "20261228.1"
+BASE_VERSION = "20261026.1"
 
-# 20261026.1 相对 20261016.1 追加的全部后缀（53 条）
-ADDED_EXTENSIONS = [
+# 20261228.1 相对 20261026.1 追加的后缀（.mxd：ArcGIS 地图文档，issue #2 样本）
+ADDED_EXTENSIONS = [".mxd"]
+
+# 本版本允许的唯一既有规则改动：CAD 类后缀备用队列末尾追加浩辰CAD gcad
+# （issue #2 反馈者实测 gcad 在其 DGS 加密名单内）
+GCAD_ADDED_EXTENSIONS = {".dwg", ".dxf", ".dws", ".dwt"}
+
+# 20261026.1 相对 20261016.1 追加的全部后缀（53 条，历史回归保留）
+LEGACY_ADDED_EXTENSIONS = [
     ".md", ".markdown", ".rst", ".tex",
     ".db", ".sqlite", ".sqlite3", ".sql", ".mdb", ".mdf", ".ldf",
     ".go", ".rs", ".rb", ".php", ".c", ".h", ".css", ".html", ".ts", ".swift", ".kt",
@@ -135,11 +143,17 @@ class NewMappingFileTest(unittest.TestCase):
         for extension, rule in base.items():
             self.assertIn(extension, self.rules, "新版本丢失了旧后缀 %s" % extension)
             self.assertEqual(self.rules[extension]["primary"], rule["primary"])
-            self.assertEqual(list(self.rules[extension]["alternatives"]), list(rule["alternatives"]))
+            expected_alternatives = list(rule["alternatives"])
+            if extension in GCAD_ADDED_EXTENSIONS:
+                expected_alternatives.append("gcad")
+            self.assertEqual(
+                list(self.rules[extension]["alternatives"]), expected_alternatives,
+                "%s 的备用队列除追加 gcad 外不应改动" % extension,
+            )
 
     def test_expanded_coverage(self) -> None:
         base = _rules_by_extension(MAPPING_DIR / (BASE_VERSION + ".json"))
-        self.assertGreater(len(self.rules), len(base) + 50)
+        self.assertGreater(len(self.rules), len(base))
         for software, extensions in REQUIRED_COVERAGE.items():
             hit = [ext for ext in extensions if ext in self.rules]
             self.assertTrue(hit, "%s 未覆盖任何后缀（候选：%s）" % (software, extensions))
@@ -147,12 +161,15 @@ class NewMappingFileTest(unittest.TestCase):
                 self.assertTrue(self.rules[ext]["primary"], "%s 的主进程名为空" % ext)
 
     def test_added_extensions_present(self) -> None:
-        """本版本追加的 53 条后缀全部存在（且不与旧版本重叠）。"""
+        """本版本新增 .mxd；历史版本追加的 53 条后缀继续保留。"""
         base = _rules_by_extension(MAPPING_DIR / (BASE_VERSION + ".json"))
-        self.assertEqual(len(ADDED_EXTENSIONS), 53)
         for extension in ADDED_EXTENSIONS:
             self.assertIn(extension, self.rules, "缺少追加后缀 %s" % extension)
             self.assertNotIn(extension, base, "%s 应为本版本新增" % extension)
+        self.assertEqual(len(LEGACY_ADDED_EXTENSIONS), 53)
+        for extension in LEGACY_ADDED_EXTENSIONS:
+            self.assertIn(extension, self.rules, "缺少历史追加后缀 %s" % extension)
+        self.assertEqual(self.rules[".mxd"]["primary"], "ArcMap")
 
     def test_added_spot_process_queues(self) -> None:
         for extension, primary in ADDED_SPOT_QUEUES.items():

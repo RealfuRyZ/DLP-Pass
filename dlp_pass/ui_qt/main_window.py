@@ -111,6 +111,7 @@ class MainWindow(QMainWindow):
             verifier=self._verifier,
             writer_factory=DisguisedWriterFactory(config),
             source_reader=SourceReader(registry=registry_from_config(config)),
+            fallback_processes=config.fallback_processes,
         )
 
         # ---- 状态 ----

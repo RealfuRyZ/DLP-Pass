@@ -580,6 +580,7 @@ def _execute_decrypt(
             verifier=verifier,
             writer_factory=DisguisedWriterFactory(config),
             source_reader=SourceReader(registry=registry_from_config(config)),
+            fallback_processes=config.fallback_processes,
         )
         # 同后缀连续处理可复用常驻伪装进程（与图形界面的排序规则一致）
         for index, task in enumerate(
@@ -678,6 +679,7 @@ def _run_selftest(paths: Sequence[str]) -> int:
         verifier=verifier,
         writer_factory=DisguisedWriterFactory(config),
         source_reader=SourceReader(registry=registry_from_config(config)),
+        fallback_processes=config.fallback_processes,
     )
     out_dir = Path(tempfile.gettempdir()) / "dlp_pass_selftest"
 

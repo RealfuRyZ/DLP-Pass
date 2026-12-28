@@ -68,7 +68,7 @@ class DefaultChainTest(unittest.TestCase):
 
     def test_scheme_order(self):
         names = [s.name for s in self.registry.schemes]
-        self.assertEqual(names, ["marker", "format-signature", "ecb-repetition"])
+        self.assertEqual(names, ["marker", "agile-dgs", "format-signature", "ecb-repetition"])
 
 
 class ConfigMarkerOnboardingTest(unittest.TestCase):

@@ -13,6 +13,9 @@ DLP 透明加密驱动只对「白名单进程」返回解密后的数据；发�
    （WINWORD / EXCEL / POWERPNT / wps 等）名复制到内置 stub exe 上运行，
    以 ``<进程名>.exe`` 的镜像名读取——艾特盾这类「只对客户端显式授权进程
    解密」的厂商，cmd / python 读回的是与磁盘一致的密文，只有本途径可行；
+1b. **跨后缀备用伪装进程**（issue #2）：映射队列全部读回密文时，追加尝试
+   本机已验证可读明文的其他进程名（如 Agile DGS 只认 excel 时借它读
+   docx/pptx/dwg）与配置 ``fallback_processes`` 给出的全局备用名；
 2. ``cmd /c type``：通用途径，对 broadly 信任系统进程的厂商（亿赛通等）有效；
 3. ``python -c``：兜底途径（路径经环境变量传递，无命令行注入风险）。
    WindowsApps 商店存根在未安装 Python 时以 9009 退出，视为该候选不可用。
@@ -68,11 +71,18 @@ class SourceReader:
         process_queue: Iterable[str] = (),
         acquire_session: AcquireSession | None = None,
         log: LogCallback | None = None,
+        fallback_queue: Iterable[str] = (),
+        record_success: Callable[[str], None] | None = None,
     ) -> bytes:
         """返回源文件明文内容；无法获得明文时抛出 :class:`SourceReadError`。
 
         ``process_queue`` + ``acquire_session`` 提供时优先委派伪装白名单进程
         读取（艾特盾等细粒度授权厂商的唯一可行途径），cmd / python 降为兜底。
+
+        ``fallback_queue``（issue #2）：映射队列全部读回密文后追加尝试的
+        跨后缀备用进程名（已在本机验证可读到明文的进程 / 配置的全局备用）；
+        与主队列去重。``record_success`` 在伪装进程读到明文时回调其进程名，
+        供调用方学习「本机已验证进程」。
         """
         emit = log or (lambda message: None)
         target = Path(path)
@@ -117,35 +127,54 @@ class SourceReader:
             return False
 
         # ① 伪装白名单进程（映射表授权名，艾特盾等细粒度授权厂商的关键途径）
+        # ①b 跨后缀备用进程（issue #2：Agile DGS 等按进程名授权且与类型无关时，
+        #     复用本机已验证进程 / 配置的全局备用进程）
         if acquire_session is not None:
-            for proc_name in process_queue:
-                tried_disguised = True
-                try:
-                    session = acquire_session(proc_name)
-                except Exception as exc:
-                    _logger.warning("伪装进程 [%s] 准备失败: %s", proc_name, exc)
-                    continue
-                if session is None:
-                    continue
-                read_file = getattr(session, "read_file", None)
-                if read_file is None:
-                    continue
-                emit(f"尝试伪装白名单进程 [{proc_name}.exe] 读取明文...")
-                try:
-                    delegated = read_file(target)
-                except Exception as exc:
-                    _logger.warning("伪装进程 [%s] 读取失败: %s", proc_name, exc)
-                    continue
-                if not delegated:
-                    _logger.debug(
-                        "伪装进程 [%s] 读取 [%s]: 未返回数据（跳过该途径）", proc_name, target.name
-                    )
-                    continue
-                if _accept(proc_name, delegated):
-                    _logger.info(
-                        "已通过伪装进程 %s.exe 获得解密数据（%d 字节）", proc_name, len(delegated)
-                    )
-                    return delegated
+            tried_names: set[str] = set()
+
+            def _try_disguised(names: Iterable[str]) -> bytes | None:
+                nonlocal tried_disguised
+                for proc_name in names:
+                    if proc_name in tried_names:
+                        continue
+                    tried_names.add(proc_name)
+                    tried_disguised = True
+                    try:
+                        session = acquire_session(proc_name)
+                    except Exception as exc:
+                        _logger.warning("伪装进程 [%s] 准备失败: %s", proc_name, exc)
+                        continue
+                    if session is None:
+                        continue
+                    read_file = getattr(session, "read_file", None)
+                    if read_file is None:
+                        continue
+                    emit(f"尝试伪装白名单进程 [{proc_name}.exe] 读取明文...")
+                    try:
+                        delegated = read_file(target)
+                    except Exception as exc:
+                        _logger.warning("伪装进程 [%s] 读取失败: %s", proc_name, exc)
+                        continue
+                    if not delegated:
+                        _logger.debug(
+                            "伪装进程 [%s] 读取 [%s]: 未返回数据（跳过该途径）", proc_name, target.name
+                        )
+                        continue
+                    if _accept(proc_name, delegated):
+                        _logger.info(
+                            "已通过伪装进程 %s.exe 获得解密数据（%d 字节）", proc_name, len(delegated)
+                        )
+                        if record_success is not None:
+                            record_success(proc_name)
+                        return delegated
+                return None
+
+            delegated = _try_disguised(process_queue)
+            if delegated is not None:
+                return delegated
+            delegated = _try_disguised(fallback_queue)
+            if delegated is not None:
+                return delegated
 
         # ② cmd / ③ python 兜底（对信任系统进程的厂商有效）
         for name, delegate in (("cmd", self._read_via_cmd), ("python", self._read_via_python)):
@@ -174,7 +203,9 @@ class SourceReader:
             if tried_disguised:
                 parts.append(
                     "（映射队列中的授权进程均已尝试，可能该厂商驱动校验进程数字签名/路径，"
-                    "或客户端授权列表与映射表不一致，请核对客户端「透明解密进程」配置）"
+                    "或客户端授权列表与映射表不一致，请核对客户端「透明解密进程」配置；"
+                    "若其他类型文件可解密，可在 config.json 配置 fallback_processes "
+                    "复用该进程名跨后缀重试）"
                 )
             parts.append("；若本机并无 DLP 客户端/驱动（纯密文副本），则无法离线解密。")
             return "".join(parts)
