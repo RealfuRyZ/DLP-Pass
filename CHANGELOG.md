@@ -3,6 +3,33 @@
 本文件记录 DLP-Pass 的版本变更。版本号遵循语义化版本，映射数据版本另见 `mappings/`。
 每个版本的说明会由 CI（`.github/workflows/release.yml`）自动摘录到对应的 GitHub Release 正文。
 
+## 2.5.3 (2026-12-28)
+
+### 问题修复
+
+- **Agile DGS 等按进程名授权厂商跨类型解密失败（issue #2）**：反馈环境
+  （DGS.exe 1.1.0.20170120）实测只有伪装 `excel.exe` 能读到明文，
+  `winword` / `powerpnt` / `gcad` 等均读回与磁盘一致的密文，且授权与文件类型无关。
+  新增**跨后缀备用进程**机制：映射队列全部读回密文时，追加尝试
+  ① 本次运行中已验证能读到明文的进程名（自动学习：先解 xlsx 成功后，
+  再解 docx/pptx/dwg 会自动借用 excel）；② `config.json` 新增
+  `fallback_processes`（列表或逗号分隔字符串，如 `["excel"]`）配置的全局备用进程名。
+  读取与落盘共用同一备用队列；失败文案同步提示该配置项。
+- **Agile DGS 密文识别**：新增结构性判定方案 `agile-dgs`（优先级 20）——
+  12 个不同后缀实测样本的密文前 36 字节魔数完全一致
+  （`17 DA 5F A0 16 33 CD 9A ...`，1024 字节头区 + 与明文等长的流式密文体），
+  命中即定案为密文，不再依赖后缀签名。
+- **无签名后缀密文被当明文放行**：`.mxd`（ArcGIS，OLE 复合文档）与
+  `.dxf`（ASCII 文本 / `AutoCAD Binary DXF` 二进制头）此前无明文签名，
+  判定链弃权导致密文可能被直接放行；现补全签名注册。
+
+### 测试
+
+- 新增 `tests/test_issue2_dgs.py`：DGS 魔数判定（含实测样本头部）、
+  `.mxd` / `.dxf` 签名、`fallback_processes` 配置解析、备用队列读取 /
+  去重 / 成功回调、跨后缀自动学习与配置备用的 DecryptService 集成用例；
+  `test_schemes_registry.py` 同步默认判定链顺序。
+
 ## 2.5.2 (2026-12-17)
 
 ### 问题修复
